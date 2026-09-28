@@ -109,11 +109,15 @@ bash skills/dispatch-opencode/scripts/cleanup-stale.sh --abandon /path/to/repo
 
 ## Attaching to a subagent
 
-Since the subagent uses `--attach` to the serve daemon, the operator can
-attach from another terminal:
+When the subagent talks to a server (`OPENCODE_SERVER_URL`), the operator
+can watch it from another terminal. The syntax depends on the version
+reported by `opencode --version`:
 
 ```sh
+# opencode v1
 opencode attach http://localhost:4096 --session <session-id>
+# opencode v2
+opencode --server http://localhost:4096 --session <session-id>
 ```
 
 The session ID is in the first line of `events.jsonl`:

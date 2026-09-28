@@ -26,7 +26,9 @@ validates and dispatches from a plan YAML. `dispatch.sh` handles
 single-task prepare and spawn. `subagent-cleanup.sh` and
 `subagent-abandon.sh` manage teardown. `cleanup-stale.sh` recovers
 orphaned resources. `verify-cwd.sh` and `validate-run.sh` enforce
-safety invariants.
+safety invariants. `opencode-version.sh` is the one place that detects
+opencode v1 vs v2 and builds the version-correct `opencode run` command;
+templates, `dispatch.sh`, and `validate-run.sh` all source it.
 
 **Templates** (`templates/cli/`). Jinja2-style shell templates — one
 per dispatch kind. Rendered into `start-subagent.sh` by `dispatch.sh`.

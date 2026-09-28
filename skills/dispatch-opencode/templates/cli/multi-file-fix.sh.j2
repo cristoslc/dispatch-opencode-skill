@@ -11,16 +11,20 @@ GENERATED_AT={{ generated_at | shellquote }}
 CWD={{ cwd | shellquote }}
 MODEL={{ model | shellquote }}
 AGENT={{ agent | shellquote }}
+SKILL_DIR={{ skill_dir | shellquote }}
+
+# Version-aware command line (opencode v1 vs v2) is built in one place. Done
+# before the lock is written so a detection failure is not mistaken for a stall.
+# With OPENCODE_SERVER_URL set the child is an HTTP client of that server,
+# never spawning its own in-process server (SPIKE-001, issue #24747).
+. "$SKILL_DIR/scripts/opencode-version.sh"
+opencode_detect || exit 1
+opencode_build_run_cmd "$CWD" auto || exit 1
+[ -n "${OPENCODE_SERVER_URL:-}" ] || unset OPENCODE_SERVER_PASSWORD
 
 # Write lock file with PID for stall detection
 echo "PID=$$" > "$TASK_DIR/.lock"
 
-if [ -n "${OPENCODE_SERVER_URL:-}" ]; then
-  ATTACH_ARGS=(--attach "$OPENCODE_SERVER_URL" --password "$OPENCODE_SERVER_PASSWORD")
-else
-  unset OPENCODE_SERVER_PASSWORD
-  ATTACH_ARGS=(--dir "$CWD")
-fi
 export OPENCODE_DISABLE_AUTOCOMPACT=true
 export OPENCODE_DISABLE_AUTOUPDATE=true
 
@@ -36,12 +40,10 @@ else
   TIMEOUT_PREFIX=()
 fi
 
-"${TIMEOUT_PREFIX[@]+"${TIMEOUT_PREFIX[@]}"}" opencode run \
-  "${ATTACH_ARGS[@]}" \
+"${TIMEOUT_PREFIX[@]+"${TIMEOUT_PREFIX[@]}"}" "${OPENCODE_RUN_CMD[@]}" \
   --model "$MODEL" \
   --agent "$AGENT" \
   --format json \
-  --dangerously-skip-permissions \
   < "$TASK_DIR/prompt.md" \
   2> "$TASK_DIR/stderr.log" \
   | tee "$TASK_DIR/events.jsonl" \

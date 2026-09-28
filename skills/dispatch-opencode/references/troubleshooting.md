@@ -4,13 +4,30 @@ Spoke file for dispatch-opencode skill. Loaded when troubleshooting
 subagent dispatch issues. Trigger keywords: `session not found`,
 `blank FINAL_OUTPUT.md`, `dispatch skipped`, `timeout`, `stuck`,
 `exit code 3`, `exit code 2`, `branch not found`, `orphaned symlink`,
-`worktree symlink`, `prompt file resolves`.
+`worktree symlink`, `prompt file resolves`, `opencode-version`,
+`unsupported opencode major`, `cannot parse version`, `unknown option`.
 
 ---
 
+### "opencode-version: ..." errors at dispatch time
+
+`dispatch.sh` runs `scripts/opencode-version.sh` before spawning. Messages:
+
+- `opencode not found on PATH` — install opencode or set `OPENCODE_BIN=/path/to/opencode`.
+- `cannot parse version` — `opencode --version` printed something without a
+  `MAJOR.MINOR.PATCH` number. Run it by hand and check the binary is real opencode.
+- `unsupported opencode major version N` — only v1 and v2 are supported.
+- `OPENCODE_SERVER_PASSWORD is required ... on opencode v1` — set the password
+  or unset `OPENCODE_SERVER_URL` to run locally.
+
+An `unknown option` or help text in `stderr.log` from an older rendered
+`start-subagent.sh` means it was rendered before version detection existed
+(for example `--attach` or `--dangerously-skip-permissions` on v2). Abandon
+the task and dispatch again.
+
 ### "Session not found" or blank FINAL_OUTPUT.md
 
-The `--attach` mode tells opencode to connect to a running server at
+On opencode v1, the `--attach` mode tells opencode to connect to a running server at
 `OPENCODE_SERVER_URL`. When the server uses password auth but the
 subagent does not have the password, opencode silently creates a
 _local_ session instead of attaching. The subagent finishes, but

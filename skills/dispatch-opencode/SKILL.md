@@ -13,15 +13,16 @@ description: >
   run in the background, or when worktree-isolated subagent dispatch is
   needed.
 license: MIT
-compatibility: Requires opencode CLI (https://opencode.ai), git, and a running
-  `opencode serve` daemon for --attach mode (optional, falls back to local).
+compatibility: Requires opencode CLI v1.x or v2.x (https://opencode.ai) and git.
+  A running server (`opencode serve`) is optional; without one the skill runs
+  locally. The CLI syntax differs between v1 and v2 and is detected at runtime.
 metadata:
   version: "2.0.0"
   status: active
   author: cristoslc
   spokes:
     - path: references/troubleshooting.md
-      trigger: session not found, blank FINAL_OUTPUT.md, dispatch skipped, timeout, stuck, exit code 3, exit code 2, branch not found, orphaned symlink, worktree symlink, prompt file resolves
+      trigger: session not found, blank FINAL_OUTPUT.md, dispatch skipped, timeout, stuck, exit code 3, exit code 2, branch not found, orphaned symlink, worktree symlink, prompt file resolves, opencode-version, unsupported opencode major, cannot parse version
 ---
 
 # dispatch-opencode
@@ -32,6 +33,24 @@ those were dropped per ADR-001. Instead, it uses CLI `opencode run` as the
 invocation transport, wrapped in a `.subagents/` lock-watch protocol.
 
 For previous versions of this skill (ACP/CLI/HTTP), see ADR-001.
+
+## Step 0: opencode version detection
+
+opencode v1 and v2 have different CLI flags (server, working directory,
+auto-approve). Every dispatch first runs the shared helper
+`scripts/opencode-version.sh`, which resolves the `opencode` binary, parses
+`opencode --version`, and exports `OPENCODE_BIN`, `OPENCODE_VERSION`,
+`OPENCODE_MAJOR`, `OPENCODE_MINOR`, and `OPENCODE_PATCH`. It fails loudly if
+opencode is missing, the version cannot be parsed, or the major version is
+not 1 or 2. Set `OPENCODE_BIN` to pin a specific binary.
+
+All version-specific syntax lives in that one file. Call sites (the
+`templates/cli/*.sh.j2` scripts) call `opencode_build_run_cmd <cwd> <mode>`
+and run the resulting `OPENCODE_RUN_CMD` array. `dispatch.sh` runs the
+detection as a preflight so an unsupported setup fails at dispatch time, not
+inside the background script. `validate-run.sh` uses the same helper to pick
+the right completion signal. See [opencode CLI syntax reference](#opencode-cli-syntax-reference)
+for the v1/v2 differences.
 
 ## When to use
 
@@ -183,7 +202,8 @@ daemon to be running.
 | `cleanup-stale.sh` | yes | Scan for stale locks and orphaned worktrees |
 | `dispatch.sh` | no (internal) | Single-task prepare, spawn, confirm .lock appeared |
 | `verify-cwd.sh` | no (internal) | Fail-closed CWD verification |
-| `validate-run.sh` | no (internal) | Post-hoc event stream validation |
+| `validate-run.sh` | no (internal) | Post-hoc event stream validation (version-aware) |
+| `opencode-version.sh` | no (internal, sourced) | Detect opencode v1/v2 and build the version-correct `opencode run` command |
 | `poll-all.sh` | yes | Poll all active tasks in a project root, return summary JSON |
 | `watcher.sh` | yes | Daemon entry point — start/stop/status |
 | `watcher-process.sh` | no (internal) | Process a single plan from the watch directory |
@@ -389,8 +409,9 @@ enforced by:
 - `OPENCODE_DISABLE_AUTOCOMPACT=true` set in the start script.
 - `OPENCODE_DISABLE_AUTOUPDATE=true` set in the start script.
 - Auto-detects server mode. When `OPENCODE_SERVER_URL` is set, the
-  template uses `--attach`. When unset, falls back to local `--dir`
-  mode. Avoids session-in-session env-var leak (issue #24747).
+  template talks to that server (v1: `--attach` + `--password`; v2:
+  `--server`). When unset, it runs locally (v1: `--dir`; v2: the process
+  cwd). Avoids session-in-session env-var leak (issue #24747).
 - `cleanup-stale.sh` — cleans up stale `.lock` files and orphaned
   worktrees whose PIDs are dead.
 
@@ -472,10 +493,43 @@ Commands and flags relevant to dispatch-opencode. Full docs at
 | `--log-level` | DEBUG, INFO, WARN, ERROR |
 | `--pure` | Run without external plugins |
 
+### Version differences (v1 vs v2)
+
+Detected at runtime by `scripts/opencode-version.sh`; the skill emits the
+right column automatically.
+
+| Concern | opencode v1 | opencode v2 |
+|---------|-------------|-------------|
+| Run against a server | `run --attach <url> --password <pw>` (`--username`) | `run --server <url>` (no `--attach`, no `--password`/`--username` flag) |
+| Working directory | `run --dir <path>` | no flag; the process cwd is used (the helper wraps the command in `cd <path>`) |
+| Private server | `run` starts an in-process server (`--port`) | `--standalone` (default is a shared background service; `opencode service ...` manages it) |
+| Auto-approve permissions | `--dangerously-skip-permissions` up to v1.17.x; `--auto` from v1.18.0 | `--auto` |
+| Start a server | `opencode serve [--port --hostname --mdns]`, `OPENCODE_SERVER_PASSWORD` for basic auth | `opencode serve [--hostname --port --cors --service --stdio]` |
+| Watch a session from a terminal | `opencode attach <url> --session <id>` | `opencode --server <url> --session <id>` (no `attach` subcommand) |
+| Session export | `opencode export <id>` | `opencode session export` (also `list`, `delete`, `import`) |
+| Unchanged | `--model`, `--agent`, `--format json`, `--file`, `--title`, `--continue`/`-c`, `--session`/`-s`, `--fork`, `--thinking`, prompt via stdin | same |
+
+The `--format json` event stream keeps `step_start`, `text`, and the
+`sessionID` field in both versions, but v2 emits no `step_finish` event.
+v1 completion is therefore the last `step_finish` with `reason == "stop"`;
+v2 completion is at least one `text` event (see `validate-run.sh`).
+
+Notes on what is not verified: v2 basic-auth for `--server` is undocumented
+in `opencode run --help`; the helper leaves `OPENCODE_SERVER_PASSWORD` in the
+environment for v2 but does not pass it as a flag. Model IDs also differ
+between installs (for example `ollama-cloud/deepseek-v4-flash` versus the v1
+`...:cloud` spelling); check `opencode models`.
+
+Sources: `opencode --help` and `opencode run --help` on v2.0.18;
+`npx opencode-ai@<version> run --help` on v1.2.27, v1.4.0, v1.16.0, v1.17.0,
+v1.17.5, v1.18.10, and v1.18.33; https://opencode.ai/docs/cli/ (v1) and
+https://opencode.ai/v2/docs/cli (v2).
+
 ### `opencode run`
 
 Non-interactive prompt execution — the core invocation for subagent
-dispatch. Pass a prompt via stdin or as arguments.
+dispatch. Pass a prompt via stdin or as arguments. Flags below are shared by
+v1 and v2 unless marked.
 
 ```
 opencode run [message..]
@@ -489,28 +543,33 @@ opencode run < prompt.md
 
 | Flag | Description |
 |------|-------------|
-| `--model` / `-m` | `provider/model` — e.g. `ollama-cloud/deepseek-v4-flash:cloud` |
+| `--model` / `-m` | `provider/model` — e.g. `ollama-cloud/deepseek-v4-flash` (v2 also accepts `provider/model#variant`) |
 | `--agent` | Agent to use: `build` (default), `explore` (read-only), or a custom agent |
-| `--attach` | Attach to a running server — e.g. `--attach http://localhost:4096` |
-| `--password` / `-p` | Basic auth password (defaults to `OPENCODE_SERVER_PASSWORD`) |
-| `--username` / `-u` | Basic auth username (defaults to `OPENCODE_SERVER_USERNAME` or `opencode`) |
-| `--dir` | Working directory (or path on remote server when attaching) |
+| `--attach` | v1 only. Attach to a running server — e.g. `--attach http://localhost:4096` |
+| `--password` / `-p` | v1 only. Basic auth password (defaults to `OPENCODE_SERVER_PASSWORD`) |
+| `--username` / `-u` | v1 only. Basic auth username (defaults to `OPENCODE_SERVER_USERNAME` or `opencode`) |
+| `--server` | v2 only. Connect to a server URL instead of the background service |
+| `--standalone` | v2 only. Run with a private server |
+| `--dir` | v1 only. Working directory (or path on remote server when attaching) |
 | `--file` / `-f` | Attach file(s) to the prompt |
 | `--format` | `default` (formatted) or `json` (raw JSON events) |
 | `--thinking` | Show thinking blocks |
 | `--continue` / `-c` | Continue the last session |
 | `--session` / `-s` | Resume a specific session by ID |
 | `--fork` | Fork session when continuing (use with `--continue` or `--session`) |
-| `--dangerously-skip-permissions` | Auto-approve permissions not explicitly denied |
+| `--dangerously-skip-permissions` | v1 up to v1.17.x. Auto-approve permissions not explicitly denied |
+| `--auto` | v1.18+ and v2. Auto-approve permissions not explicitly denied |
 | `--title` | Title for the session |
 
 ### `opencode serve`
 
-Headless HTTP server. Required for `--attach` mode. Set
-`OPENCODE_SERVER_PASSWORD` to enable basic auth.
+Headless server. v1: required for `--attach` mode; set
+`OPENCODE_SERVER_PASSWORD` to enable basic auth. v2: `--server` clients can
+also use the shared background service (`opencode service status`).
 
 ```
-opencode serve [--port <n>] [--hostname <host>] [--mdns]
+opencode serve [--port <n>] [--hostname <host>] [--mdns]   # v1
+opencode serve [--port <n>] [--hostname <host>] [--cors <origin>]   # v2
 ```
 
 ### `opencode models`
@@ -537,9 +596,9 @@ opencode auth login [--provider <id>] [--method <label>]
 Provider env vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.)
 also work without running `auth login`.
 
-### `opencode attach`
+### `opencode attach` (v1 only)
 
-Attach TUI to a running server.
+Attach TUI to a running server. On v2 use `opencode --server <url> --session <id>`.
 
 ```
 opencode attach <url> [--dir <path>] [--continue]
@@ -559,7 +618,7 @@ Server-attach variables (set by the operator before running
 
 | Variable | Purpose |
 |----------|---------|
-| `OPENCODE_SERVER_URL` | URL of the headless server for `--attach` mode |
+| `OPENCODE_SERVER_URL` | URL of the headless server (`--attach` on v1, `--server` on v2) |
 | `OPENCODE_SERVER_PASSWORD` | Basic auth password |
 | `OPENCODE_SERVER_USERNAME` | Basic auth username (default `opencode`) |
 
