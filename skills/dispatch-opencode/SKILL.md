@@ -17,7 +17,7 @@ compatibility: Requires opencode CLI v1.x or v2.x (https://opencode.ai) and git.
   A running server (`opencode serve`) is optional; without one the skill runs
   locally. The CLI syntax differs between v1 and v2 and is detected at runtime.
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   status: active
   author: cristoslc
   spokes:
