@@ -44,7 +44,16 @@ auto-approve). Every dispatch first runs the shared helper
 opencode is missing, the version cannot be parsed, or the major version is
 not 1 or 2. Set `OPENCODE_BIN` to pin a specific binary.
 
-All version-specific syntax lives in that one file. Call sites (the
+All version-specific syntax lives in that one file.
+
+The test suite can exercise the v1 branch with a real pinned binary:
+`tests/test_e2e_v1_crosscheck.sh` installs `opencode-ai@1.18.33` into
+`tests/.cache/` (via `tests/fixtures/install-opencode-v1.sh`), builds an
+isolated `HOME` plus a minimal v1-compatible config
+(`tests/fixtures/opencode-v1-env.sh` — needed because the machine's operator
+config uses v2-only permission syntax that v1 rejects), and drives one real
+dispatch against a real model. Other tests use shim binaries and need no
+network. Call sites (the
 `templates/cli/*.sh.j2` scripts) call `opencode_build_run_cmd <cwd> <mode>`
 and run the resulting `OPENCODE_RUN_CMD` array. `dispatch.sh` runs the
 detection as a preflight so an unsupported setup fails at dispatch time, not

@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   unparseable version, or unsupported major.
 - `tests/test_opencode_version.sh` — unit tests for the helper and for the
   version-aware completion check.
+- `tests/fixtures/install-opencode-v1.sh` and `tests/fixtures/opencode-v1-env.sh`
+  cache a pinned opencode v1.18.33 binary with an isolated HOME and minimal
+  config; `tests/test_e2e_v1_crosscheck.sh` drives a real dispatch through it.
 
 ### Changed
 
