@@ -11,13 +11,21 @@ GENERATED_AT={{ generated_at | shellquote }}
 CWD={{ cwd | shellquote }}
 MODEL={{ model | shellquote }}
 AGENT={{ agent | shellquote }}
+SKILL_DIR={{ skill_dir | shellquote }}
 REPORT_PATH={{ report_path | shellquote }}
+
+# Version-aware command line (opencode v1 vs v2) is built in one place. Done
+# before the lock is written so a detection failure is not mistaken for a stall.
+# Spikes always run locally, never against a shared server.
+. "$SKILL_DIR/scripts/opencode-version.sh"
+opencode_detect || exit 1
+opencode_build_run_cmd "$CWD" local || exit 1
+unset OPENCODE_SERVER_PASSWORD
 
 echo "PID=$$" > "$TASK_DIR/.lock"
 
 export OPENCODE_DISABLE_AUTOCOMPACT=true
 export OPENCODE_DISABLE_AUTOUPDATE=true
-unset OPENCODE_SERVER_PASSWORD
 
 echo "[dispatch-opencode] task_id=$TASK_ID generated=$GENERATED_AT"
 echo "[dispatch-opencode] cwd=$CWD"
@@ -32,12 +40,10 @@ else
   TIMEOUT_PREFIX=()
 fi
 
-"${TIMEOUT_PREFIX[@]+"${TIMEOUT_PREFIX[@]}"}" opencode run \
-  --dir "$CWD" \
+"${TIMEOUT_PREFIX[@]+"${TIMEOUT_PREFIX[@]}"}" "${OPENCODE_RUN_CMD[@]}" \
   --model "$MODEL" \
   --agent "$AGENT" \
   --format json \
-  --dangerously-skip-permissions \
   --file "$REPORT_PATH" \
   < "$TASK_DIR/prompt.md" \
   2> "$TASK_DIR/stderr.log" \

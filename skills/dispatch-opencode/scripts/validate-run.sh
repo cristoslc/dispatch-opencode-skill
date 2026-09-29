@@ -3,9 +3,11 @@
 # Exits 0 on healthy completion, non-zero with a diagnosis otherwise.
 #
 # Expects CLI mode events (opencode run --format json):
-#   step_start / step_finish — agent step boundaries
-#   text                     — assistant text deltas
-# The completion signal is the last step_finish with part.reason == "stop".
+#   step_start / step_finish — agent step boundaries (v1 only emits step_finish)
+#   text                     — assistant text
+# Completion signal depends on the opencode major version (opencode-version.sh):
+#   v1: the last step_finish with part.reason == "stop".
+#   v2: no step_finish events exist; require at least one text event.
 #
 # Also strips  response blocks from stdout.log and events.jsonl
 # (reasoning-model leakage).
@@ -38,15 +40,24 @@ STDOUT="$TASK_DIR/stdout.log"
 
 [ -s "$EVENTS" ] || err "events.jsonl missing or empty — likely silent stall"
 
-# CLI mode: opencode run --format json emits step_start / step_finish.
-# The completion signal is the last step_finish with part.reason == "stop".
-LAST_REASON=$(jq -r 'select(.type=="step_finish") | .part.reason // empty' "$EVENTS" | tail -1)
-case "$LAST_REASON" in
-  stop) ;;
-  "")   err "no step_finish event in stream — likely silent stall" ;;
-  tool-calls) err "stream ended on a tool-call step (no final stop)" ;;
-  *)    warn "stream ended with step_finish.reason='$LAST_REASON' (not stop)" ;;
-esac
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=opencode-version.sh
+. "$SCRIPT_DIR/opencode-version.sh"
+DETECT_ERR=$(opencode_detect 2>&1 >/dev/null) || err "$DETECT_ERR"
+opencode_detect
+
+if [ "$OPENCODE_MAJOR" -eq 1 ]; then
+  LAST_REASON=$(jq -r 'select(.type=="step_finish") | .part.reason // empty' "$EVENTS" | tail -1)
+  case "$LAST_REASON" in
+    stop) ;;
+    "")   err "no step_finish event in stream — likely silent stall" ;;
+    tool-calls) err "stream ended on a tool-call step (no final stop)" ;;
+    *)    warn "stream ended with step_finish.reason='$LAST_REASON' (not stop)" ;;
+  esac
+else
+  jq -e 'select(.type=="text")' "$EVENTS" >/dev/null 2>&1 \
+    || err "no text event in stream (opencode v$OPENCODE_VERSION emits no step_finish) — likely silent stall"
+fi
 
 if jq -e 'select(.type=="error" or .type=="session.error")' "$EVENTS" >/dev/null 2>&1; then
   warn "error event(s) present — see $EVENTS"

@@ -21,8 +21,9 @@
 #   1 — error (bad args, spawn failure)
 #
 # Environment:
-#   OPENCODE_SERVER_URL      — if set, start-subagent.sh uses --attach mode
-#   OPENCODE_SERVER_PASSWORD  — required when OPENCODE_SERVER_URL is set
+#   OPENCODE_SERVER_URL      — if set, start-subagent.sh talks to that server
+#                              (v1: --attach, v2: --server; see opencode-version.sh)
+#   OPENCODE_SERVER_PASSWORD  — required by opencode v1 when OPENCODE_SERVER_URL is set
 
 set -euo pipefail
 
@@ -126,6 +127,12 @@ VERIFY_ARGS=("$CWD")
 [ "$DANGEROUSLY_WRITE_TRUNK" -eq 1 ] && VERIFY_ARGS+=(--dangerously-write-trunk)
 VERIFY_OUT=$(bash "$SKILL_DIR/scripts/verify-cwd.sh" "${VERIFY_ARGS[@]}" 2>&1) || err "$VERIFY_OUT"
 
+# Preflight: fail loudly here (not inside the backgrounded script) if opencode
+# is missing or its version is unsupported.
+# shellcheck source=opencode-version.sh
+. "$SKILL_DIR/scripts/opencode-version.sh"
+opencode_detect 2>"$TASK_DIR/version-detect.log" || err "$(cat "$TASK_DIR/version-detect.log")"
+
 # Determine template and render
 TEMPLATES_DIR="$SKILL_DIR/templates/cli"
 TS=$(date -u +%Y%m%dT%H%M%SZ)
@@ -134,7 +141,7 @@ case "$KIND" in
   single-file-fix)
     TPL="$TEMPLATES_DIR/single-file-fix.sh.j2"
     [ -f "$TPL" ] || err "no template for kind=$KIND: $TPL"
-    export TPL TASK_ID TS CWD TASK_DIR MODEL AGENT TARGET
+    export TPL TASK_ID TS CWD TASK_DIR MODEL AGENT SKILL_DIR TARGET
     python3 << 'PYEOF' 2>"$TASK_DIR/template-render-errors.log" || err "template rendering failed (see template-render-errors.log)"
 import os, shlex, sys
 tpl_path = os.environ['TPL']
@@ -144,6 +151,7 @@ cwd = os.environ['CWD']
 task_dir = os.environ['TASK_DIR']
 model = os.environ['MODEL']
 agent = os.environ['AGENT']
+skill_dir = os.environ['SKILL_DIR']
 target = os.environ['TARGET']
 with open(tpl_path) as f:
     tpl = f.read()
@@ -154,6 +162,7 @@ vars = {
     'task_dir':      shlex.quote(task_dir),
     'model':         shlex.quote(model),
     'agent':         shlex.quote(agent),
+    'skill_dir':     shlex.quote(skill_dir),
     'target_file':   shlex.quote(target),
 }
 for k, v in vars.items():
@@ -166,7 +175,7 @@ PYEOF
   headless-spike)
     TPL="$TEMPLATES_DIR/headless-spike.sh.j2"
     [ -f "$TPL" ] || err "no template for kind=$KIND: $TPL"
-    export TPL TASK_ID TS CWD TASK_DIR MODEL AGENT TARGET
+    export TPL TASK_ID TS CWD TASK_DIR MODEL AGENT SKILL_DIR TARGET
     python3 << 'PYEOF' 2>"$TASK_DIR/template-render-errors.log" || err "template rendering failed (see template-render-errors.log)"
 import os, shlex, sys
 tpl_path = os.environ['TPL']
@@ -176,6 +185,7 @@ cwd = os.environ['CWD']
 task_dir = os.environ['TASK_DIR']
 model = os.environ['MODEL']
 agent = os.environ['AGENT']
+skill_dir = os.environ['SKILL_DIR']
 target = os.environ['TARGET']
 with open(tpl_path) as f:
     tpl = f.read()
@@ -186,6 +196,7 @@ vars = {
     'task_dir':      shlex.quote(task_dir),
     'model':         shlex.quote(model),
     'agent':         shlex.quote(agent),
+    'skill_dir':     shlex.quote(skill_dir),
     'report_path':   shlex.quote(target),
 }
 for k, v in vars.items():
@@ -198,7 +209,7 @@ PYEOF
   multi-file-fix)
     TPL="$TEMPLATES_DIR/multi-file-fix.sh.j2"
     [ -f "$TPL" ] || err "no template for kind=$KIND: $TPL"
-    export TPL TASK_ID TS CWD TASK_DIR MODEL AGENT
+    export TPL TASK_ID TS CWD TASK_DIR MODEL AGENT SKILL_DIR
     python3 << 'PYEOF' 2>"$TASK_DIR/template-render-errors.log" || err "template rendering failed (see template-render-errors.log)"
 import os, shlex, sys
 tpl_path = os.environ['TPL']
@@ -208,6 +219,7 @@ cwd = os.environ['CWD']
 task_dir = os.environ['TASK_DIR']
 model = os.environ['MODEL']
 agent = os.environ['AGENT']
+skill_dir = os.environ['SKILL_DIR']
 with open(tpl_path) as f:
     tpl = f.read()
 vars = {
@@ -217,6 +229,7 @@ vars = {
     'task_dir':      shlex.quote(task_dir),
     'model':         shlex.quote(model),
     'agent':         shlex.quote(agent),
+    'skill_dir':     shlex.quote(skill_dir),
 }
 for k, v in vars.items():
     tpl = tpl.replace('{{ ' + k + ' | shellquote }}', v)

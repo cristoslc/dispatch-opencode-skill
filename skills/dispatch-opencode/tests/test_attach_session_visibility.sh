@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test_attach_session_visibility.sh — smoke test for --attach session visibility.
 #
-# Spawns a background opencode session via --attach, verifies the session
+# Spawns a background opencode session via --attach (opencode v1 only), verifies the session
 # appears on the serve daemon's /session listing, then checks it completes.
 #
 # Prerequisites:
@@ -14,6 +14,15 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
+
+# This smoke test exercises the v1 flags (--attach/--password) and v1 REST
+# listing (/session with basic auth). Skip explicitly on v2.
+. "$SCRIPT_DIR/../scripts/opencode-version.sh"
+opencode_detect || exit 1
+if [ "$OPENCODE_MAJOR" -ne 1 ]; then
+  echo "test: SKIP v1-only (--attach + /session basic auth); detected opencode v$OPENCODE_VERSION"
+  exit 0
+fi
 
 SERVER_URL="${OPENCODE_SERVER_URL:-http://localhost:4096}"
 SESSION_TITLE="PBJ-test-$$"
